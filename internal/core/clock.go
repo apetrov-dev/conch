@@ -3,8 +3,6 @@ package core
 import (
 	"sync"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // conch's clock for lease deadlines.
@@ -38,21 +36,6 @@ const sleepThreshold = 50 * time.Millisecond
 // RTC with one-second resolution, so the length can be short by up to 1 s.
 const sleepMargin = time.Second
 
-// bootEpoch anchors bootNow to the wall clock at start, so readings print as
-// dates. Compare them only with other bootNow readings.
-var bootEpoch = time.Now().Round(0).Add(-readClock(unix.CLOCK_BOOTTIME))
-
-// bootNow reads CLOCK_BOOTTIME as a time.Time without a monotonic reading.
-func bootNow() time.Time { return bootEpoch.Add(readClock(unix.CLOCK_BOOTTIME)) }
-
-func readClock(id int32) time.Duration {
-	var ts unix.Timespec
-	if err := unix.ClockGettime(id, &ts); err != nil {
-		panic("clock_gettime: " + err.Error()) // Linux >= 2.6.39 has both clocks
-	}
-	return time.Duration(ts.Nano())
-}
-
 // sleepMeter reports time the host spent suspended since it was last asked.
 type sleepMeter struct {
 	mu   sync.Mutex
@@ -69,15 +52,6 @@ var (
 	clockNow    = bootNow
 	clockOffset = bootOffset
 )
-
-// bootOffset reads CLOCK_BOOTTIME first: a delay before the second read makes
-// the offset smaller, never larger, so a preempted read cannot look like a
-// suspend.
-func bootOffset() time.Duration {
-	b := readClock(unix.CLOCK_BOOTTIME)
-	m := readClock(unix.CLOCK_MONOTONIC)
-	return b - m
-}
 
 // slept returns how long the host was suspended since the previous call, or 0
 // below sleepThreshold. A nil meter never reports a suspend.
