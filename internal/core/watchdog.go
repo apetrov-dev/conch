@@ -140,7 +140,7 @@ func (w *Watchdog) Fit() (bool, string) {
 		}
 		return true, ""
 	case wdHolding:
-		if w.budget > 0 && w.sess != nil && !now.Before(w.sess.ValidUntil().Add(-w.budget-fenceSlack)) {
+		if w.budget > 0 && w.sess != nil && !w.sess.Now().Before(w.sess.ValidUntil().Add(-w.budget-fenceSlack)) {
 			return false, "lease bound passed the fence deadline"
 		}
 		if w.heartbeat != "" && now.Sub(w.termStart) > w.stale {

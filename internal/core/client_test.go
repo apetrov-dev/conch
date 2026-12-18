@@ -52,7 +52,7 @@ func TestTLSClientCertEtcd(t *testing.T) {
 	if _, err := sess.Client.Put(context.Background(), "/tls-probe", "x", clientv3.WithLease(sess.LeaseID)); err != nil {
 		t.Fatal(err)
 	}
-	if !sess.ValidUntil().After(time.Now()) {
+	if !sess.ValidUntil().After(sess.Now()) {
 		t.Fatal("no validity bound over TLS")
 	}
 }

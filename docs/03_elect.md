@@ -59,7 +59,9 @@ a hard deadline that conch guarantees fits inside the lease.
   office is resigned, so no rival can win while the work may still run.
 * **Timing:** the fence starts at loss detection, `detect` after the newest successful
   renewal was *sent* (`02_core.md` §2). The guardian also starts it at the latest when
-  `ValidUntil` leaves `budget + 1s`. etcd cannot expire the lease before `ttl` after that
+  `ValidUntil` leaves `budget + 1s`. Both re-read the deadline on `CLOCK_BOOTTIME` at least
+  every 100 ms, so a suspend that outlasted the lease fences within ~100 ms of resume
+  (`02_core.md` §2.2). etcd cannot expire the lease before `ttl` after that
   send. At startup conch refuses (exit **64**) unless
 
   ```

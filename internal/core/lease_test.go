@@ -53,12 +53,13 @@ func TestValidityBoundNeverExceedsServerExpiry(t *testing.T) {
 		px.Blackhole(true)
 		bound, lossAt := sess.ValidUntil(), sess.LossAt()
 
+		// Times on the session's clock, the one its bound is kept on.
 		var expired, done time.Time
 		for deadline := time.Now().Add(3 * ttl); time.Now().Before(deadline) && expired.IsZero(); time.Sleep(5 * time.Millisecond) {
 			if done.IsZero() {
 				select {
 				case <-sess.DoneCh:
-					done = time.Now()
+					done = sess.Now()
 				default:
 				}
 			}
@@ -67,7 +68,7 @@ func TestValidityBoundNeverExceedsServerExpiry(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(r.Kvs) == 0 {
-				expired = time.Now()
+				expired = sess.Now()
 			}
 		}
 		if expired.IsZero() {

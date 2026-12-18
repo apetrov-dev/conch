@@ -101,24 +101,26 @@ func RunFence(logger *slog.Logger, f FenceSpec, reason string) error {
 // still finish before a rival can acquire. It runs on conch's own clock and
 // does not depend on the child, the session's done channel or the loss
 // monitor. With FitFence satisfied, loss detection normally fires first; this
-// is the backstop.
+// is the backstop. It re-reads the bound at least every pollStep, so after a
+// suspend that outlasted the lease it fires within pollStep of resume.
 func guardFence(ctx context.Context, sess *CoreSession, budget time.Duration) <-chan struct{} {
 	fire := make(chan struct{})
 	go func() {
 		for {
 			startBy := sess.ValidUntil().Add(-budget - fenceSlack)
-			wait := time.Until(startBy)
+			wait := startBy.Sub(sess.Now())
 			if wait <= 0 {
 				close(fire)
 				return
 			}
-			t := time.NewTimer(wait)
+			t := time.NewTimer(untilStep(wait))
 			select {
 			case <-ctx.Done():
 				t.Stop()
 				return
 			case <-t.C:
-				// A renewal may have moved the bound while we slept; loop re-reads it.
+				// A renewal may have moved the bound, or a suspend the clock;
+				// loop re-reads both.
 			}
 		}
 	}()

@@ -35,7 +35,8 @@ its context ends.
   (`internal/core/lease.go`), with one `concurrency.Session` built on it (`WithLease`)
   for elections, semaphores and locks. The session's own keepalive stream runs too;
   extra renewals only extend the lease.
-* **Validity bound:** conch records the local monotonic **send** time of each renewal.
+* **Validity bound:** conch records the local **send** time of each renewal, on
+  `CLOCK_BOOTTIME` (§2.2).
   etcd extends the lease from when it *receives* the request, so
   `ValidUntil = send time of the newest successful renewal + granted TTL` is never later
   than the real server-side expiry (`CoreSession.ValidUntil`). Counting from when a
@@ -78,6 +79,38 @@ rounds, `ValidUntil` preceded the server-side expiry by 296–493 ms, and loss w
 ~0.8–1.0s before it (`TestValidityBoundNeverExceedsServerExpiry`).
 `conchd` passes a fixed 5s; its tick claims don't depend on the lease, so no rival
 waits on it.
+
+### 2.2 Suspend: the clock must count it
+
+Every lease deadline (the bound, loss detection, the fence guardian, the watchdog's
+fitness) is kept on `CLOCK_BOOTTIME` (`internal/core/clock.go`). Go's monotonic clock is
+`CLOCK_MONOTONIC` on Linux, which **stops while the kernel is suspended**. Before
+2026-12-18 conch used it, and a holder suspended for longer than its lease kept the same
+seconds left on resume while etcd had already expired the lease. It ran on until the next
+renewal failed, up to TTL/3 later. A 100 s GCE guest suspend in pagurus's chaos runs gave
+0.8–4.5 s of a second copy.
+
+* **Waits are polled.** Go's timers run on `CLOCK_MONOTONIC` too, so a timer set for a
+  deadline wakes as late as the suspend was long. Loss detection and the guardian re-read
+  the deadline at least every 100 ms (`pollStep`). After a suspend that outlasted the
+  lease, the loss is declared and the fence starts within ~100 ms of resume.
+* **Suspend detection.** `CLOCK_BOOTTIME − CLOCK_MONOTONIC` changes only on a suspend.
+  When it grows by more than 50 ms, conch logs `suspend-detected` (`slept`, `valid_for`)
+  and renews at once instead of at its next tick. It also takes 1 s off the bound until a
+  renewal sent after resume answers. The kernel adds the suspend's length from the
+  persistent clock, which on bare metal is often an RTC with 1 s resolution. A renewal
+  sent before the suspend and answered after it gets the same 1 s off.
+* **A short suspend keeps the lease.** If the bound is still ahead after resume, nothing is
+  fenced. The immediate renewal confirms the lease or finds it gone.
+* **Not covered:** a hypervisor that stops a VM without telling the guest (QEMU stop/cont,
+  some live-migration blackouts). The guest's `CLOCK_BOOTTIME` stops too, no clock inside
+  the guest can see the pause, and the next failed renewal is the first sign, as before.
+
+Tests: `internal/core/suspend_test.go` stages a suspend by moving conch's clock and the
+boot/monotonic offset forward while Go's timers run on, which is what a real suspend
+looks like to a process after resume. Against a real etcd, a 30 s suspend of a 9 s
+lease ends the session within one poll (`TestSuspendEndsTheSessionAtOnce`), and a 3 s
+suspend of a 30 s lease keeps it and renews at once (`TestShortSuspendKeepsTheSession`).
 
 ## 3. Holder identity
 

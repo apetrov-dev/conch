@@ -98,10 +98,15 @@ func NewCoreSession(ctx context.Context, endpoints []string, dialTimeout time.Du
 	}, nil
 }
 
-// ValidUntil is the local-clock time until which the session's lease certainly
-// exists: the send time of the newest successful renewal plus the TTL etcd
-// granted. A rival cannot acquire anything held under this lease before then.
+// ValidUntil is the time, on the session's clock (Now), until which its lease
+// certainly exists: the send time of the newest successful renewal plus the TTL
+// etcd granted. A rival cannot acquire anything held under this lease before
+// then.
 func (cs *CoreSession) ValidUntil() time.Time { return cs.keeper.ValidUntil() }
+
+// Now reads the session's clock: CLOCK_BOOTTIME, which counts time spent
+// suspended (clock.go). Compare ValidUntil and LossAt only with it.
+func (cs *CoreSession) Now() time.Time { return cs.keeper.Now() }
 
 // LossAt is when the wrapper declares the lease lost unless a renewal succeeds
 // first: LossDetectTimeout(ttl) after the newest successful renewal was sent.
@@ -189,6 +194,10 @@ func monitorLease(ctx context.Context, k *leaseKeeper, ttl time.Duration, cancel
 	defer cancelFunc()
 	lease := fmt.Sprintf("%x", k.id)
 	detect := LossDetectTimeout(ttl)
+	k.onSleep = func(slept time.Duration) {
+		logger.Warn("suspend-detected", "lease", lease, "slept", slept.Round(time.Millisecond),
+			"valid_for", k.validLeft().Round(time.Millisecond))
+	}
 
 	renewDone := make(chan error, 1)
 	go func() {
@@ -198,8 +207,14 @@ func monitorLease(ctx context.Context, k *leaseKeeper, ttl time.Duration, cancel
 	}()
 
 	for {
-		lossAt := k.LastSent().Add(detect)
-		timer := time.NewTimer(time.Until(lossAt))
+		// Polled, not one timer to lossAt: a timer stands still while the
+		// host is suspended (clock.go).
+		left := k.LastSent().Add(detect).Sub(k.now())
+		if left <= 0 {
+			logger.Warn("lease renewal timeout (no successful renewal)", "lease", lease, "timeout", detect)
+			return
+		}
+		timer := time.NewTimer(untilStep(left))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -211,11 +226,6 @@ func monitorLease(ctx context.Context, k *leaseKeeper, ttl time.Duration, cancel
 			}
 			return
 		case <-timer.C:
-			if k.LastSent().Add(detect).After(k.now()) {
-				continue // a renewal succeeded while we waited
-			}
-			logger.Warn("lease renewal timeout (no successful renewal)", "lease", lease, "timeout", detect)
-			return
 		}
 	}
 }
